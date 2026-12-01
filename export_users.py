@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Yandex 360 directory users to CSV; Python 3.10+, stdlib only."""
+"""Выгрузка пользователей Яндекс 360 в CSV и добавление в чат/канал; Python 3.10+."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
+from messenger_members import MessengerError, prompt_membership
+
 API = 'https://api360.yandex.net/directory/v1/org/{org_id}/users'
 FIELDS = 'id nickname departmentId email name.first name.last name.middle gender position avatarId about birthday contacts aliases groups externalId isAdmin isRobot isDismissed isEnabled isEnabledUpdatedAt timezone language createdAt updatedAt'.split()
 
@@ -23,7 +25,7 @@ class ExportError(Exception):
     pass
 
 
-def credentials(path: Path, source: str) -> tuple[str, str]:
+def load_settings(path: Path, source: str):
     values = {}
     if source == 'dotenv':
         if not path.is_file():
@@ -49,6 +51,11 @@ def credentials(path: Path, source: str) -> tuple[str, str]:
             values[key.strip()] = value
     else:
         values = os.environ
+    return values
+
+
+def credentials(path: Path, source: str) -> tuple[str, str]:
+    values = load_settings(path, source)
     token = values.get('OAUTH_TOKEN', '').strip()
     org = values.get('ORG_ID', '').strip()
     if not token or not org:
@@ -171,6 +178,7 @@ def main():
     parser.add_argument('--per-page', type=int, default=1000)
     parser.add_argument('--timeout', type=float, default=30)
     parser.add_argument('--retries', type=int, default=3)
+    parser.add_argument('--export-only', action='store_true', help='Только CSV, без вопросов о чате/канале.')
     args = parser.parse_args()
     if not 1 <= args.per_page <= 1000 or not 0 <= args.retries <= 10 or not 0 < args.timeout <= 600:
         parser.error('per-page: 1..1000, retries: 0..10, timeout: больше 0 и не более 600.')
@@ -182,7 +190,13 @@ def main():
         columns = write_csv(output, rows, args.delimiter)
         print(f'Выгружено пользователей: {len(rows)}; столбцов: {columns}.')
         print(f'CSV: {output.resolve()}')
+        if not args.export_only:
+            bot_token = load_settings(args.env_file, args.credentials_source).get('MESSENGER_BOT_TOKEN', '')
+            prompt_membership(output, args.delimiter, bot_token, args.timeout)
         return 0
+    except MessengerError as exc:
+        print(f'Ошибка добавления в чат/канал: {exc}')
+        return 1
     except ExportError as exc:
         print(f'Ошибка: {exc}')
         return 1
@@ -190,7 +204,7 @@ def main():
         print('Ошибка чтения настроек или записи CSV. Проверьте кодировку UTF-8 и доступ к файлам.')
         return 1
     except KeyboardInterrupt:
-        print('Выгрузка прервана.')
+        print('Выполнение прервано.')
         return 130
 
 

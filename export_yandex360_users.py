@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Выгрузка всех сотрудников одной или нескольких организаций Яндекс 360 в CSV.
+После выгрузки можно добавить пользователей в чат или подписчиками канала.
 
 Скрипт использует только стандартную библиотеку Python.
 Настройки OAUTH_TOKEN и ORG_ID читаются из файла .env рядом со скриптом.
@@ -8,6 +9,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import os
@@ -19,6 +21,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from messenger_members import MessengerError, prompt_membership
 
 
 API_URL = (
@@ -376,6 +380,9 @@ def write_csv(
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--export-only', action='store_true', help='Только CSV, без вопросов о чате/канале.')
+    args = parser.parse_args()
     base_dir = script_directory()
     env_path = base_dir / ".env"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -397,8 +404,14 @@ def main() -> int:
         write_csv(output_path, all_rows)
         print(f"Готово. Выгружено пользователей: {len(all_rows)}")
         print(f"CSV-файл: {output_path}")
+        if not args.export_only:
+            bot_token = os.environ.get('MESSENGER_BOT_TOKEN') or load_env_file(env_path).get('MESSENGER_BOT_TOKEN', '')
+            prompt_membership(output_path, ';', bot_token, REQUEST_TIMEOUT_SECONDS)
         return 0
 
+    except MessengerError as error:
+        print(f"Ошибка добавления в чат/канал: {error}", file=sys.stderr)
+        return 1
     except ExportError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
